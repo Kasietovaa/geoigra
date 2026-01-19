@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoFlight: Әуе Экспедициясы</title>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --accent: #3498db;
+            --success: #27ae60;
+            --danger: #e74c3c;
+            --warning: #f39c12;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f0f4f8;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        header {
+            background: var(--primary);
+            color: white;
+            padding: 0.8rem;
+            text-align: center;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+        }
+
+        #game-layout {
+            flex: 1;
+            position: relative;
+        }
+
+        #map {
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 1000;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 15px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            width: 280px;
+        }
+
+        .stat-badge {
+            background: var(--primary);
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: bold;
+            font-size: 1.1rem;
+        }
+
+        .fuel-bar {
+            width: 100%;
+            height: 12px;
+            background: #eee;
+            border-radius: 6px;
+            margin: 10px 0;
+            overflow: hidden;
+        }
+
+        #fuel-fill {
+            height: 100%;
+            width: 100%;
+            background: var(--success);
+            transition: width 0.3s;
+        }
+
+        #timer-box {
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: var(--danger);
+            margin: 10px 0;
+        }
+
+        /* Modal Styling */
+        #modal {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            padding: 25px;
+            border-radius: 20px;
+            box-shadow: 0 10px 50px rgba(0,0,0,0.5);
+            z-index: 2000;
+            display: none;
+            text-align: center;
+            width: 90%;
+            max-width: 500px;
+        }
+
+        .quiz-options {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        .option-btn {
+            background: #f8f9fa;
+            border: 2px solid #dee2e6;
+            padding: 12px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 1rem;
+            transition: 0.2s;
+            text-align: left;
+        }
+
+        .option-btn:hover { background: #e9ecef; border-color: var(--accent); }
+
+        .overlay-bg {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.7);
+            z-index: 1999;
+            display: none;
+        }
+
+        .plane-icon { font-size: 28px; filter: drop-shadow(2px 2px 2px rgba(0,0,0,0.3)); }
+        
+        button#fly-btn {
+            width: 100%;
+            padding: 12px;
+            background: var(--accent);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        button#fly-btn:disabled { background: #ccc; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div>✈️ <b>GeoFlight</b></div>
+        <div class="stat-badge">Ұпай: <span id="score-val">0</span></div>
+        <div class="stat-badge">⛽ <span id="fuel-text">100%</span></div>
+    </header>
+
+    <div id="game-layout">
+        <div id="map"></div>
+
+        <div class="ui-overlay">
+            <b>Бағыт:</b> <br>
+            <span id="start-city">Нұрсұлтан Назарбаев әуежайы</span> <br>
+            ➔ <span id="dest-city" style="color:var(--accent); font-weight:bold">...</span>
+            
+            <div class="fuel-bar"><div id="fuel-fill"></div></div>
+            <small>Картаны басып, әуе жолын сызыңыз.</small>
+            
+            <button id="fly-btn" disabled>Рейсті бастау</button>
+            <button onclick="location.reload()" style="width:100%; margin-top:5px; background:none; border:1px solid #ccc; cursor:pointer; padding:5px; border-radius:5px">Жаңа ойын</button>
+        </div>
+    </div>
+
+    <div class="overlay-bg" id="overlay"></div>
+
+    <!-- Quiz Modal -->
+    <div id="modal">
+        <div id="timer-box">15</div>
+        <h3 id="quiz-city">Қала аты</h3>
+        <p id="quiz-question">Сұрақ осында шығады...</p>
+        
+        <div class="quiz-options" id="quiz-options"></div>
+        
+        <div id="quiz-feedback" style="margin-top:15px; font-weight:bold; display:none"></div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // Әуежайлар базасы
+        const AIRPORTS = [
+            {
+                name: "Хитроу әуежайы (Лондон)",
+                coords: [51.4700, -0.4543],
+                questions: [
+                    { q: "Лондон қай өзеннің бойында орналасқан?", a: ["Темза", "Сена", "Дунай", "Рейн"], c: 0 },
+                    { q: "Гринвич меридианы қай қала арқылы өтеді?", a: ["Париж", "Лондон", "Берлин", "Рим"], c: 1 },
+                    { q: "Ұлыбританияның климаты қандай?", a: ["Континенттік", "Теңіздік", "Тропиктік", "Арктикалық"], c: 1 },
+                    { q: "Лондонның символы болып табылатын мұнара?", a: ["Эйфель", "Биг-Бен", "Пиза", "Бәйтерек"], c: 1 },
+                    { q: "Ұлыбритания қай аралда орналасқан?", a: ["Гренландия", "Ұлыбритания", "Мадагаскар", "Исландия"], c: 1 }
+                ]
+            },
+            {
+                name: "Каир халықаралық әуежайы",
+                coords: [30.1219, 31.4056],
+                questions: [
+                    { q: "Египет арқылы өтетін әлемдегі ең ұзын өзен?", a: ["Амазонка", "Ніл", "Миссисипи", "Ертіс"], c: 1 },
+                    { q: "Каир қай континентте орналасқан?", a: ["Азия", "Африка", "Еуропа", "Америка"], c: 1 },
+                    { q: "Египеттің басым бөлігін қандай табиғат зонасы алып жатыр?", a: ["Орман", "Шөл", "Дала", "Тайга"], c: 1 },
+                    { q: "Ежелгі Египет пирамидалары қай жерде орналасқан?", a: ["Гиза", "Луксор", "Александрия", "Каир орталығы"], c: 0 },
+                    { q: "Суэц каналы қай теңіздерді қосады?", a: ["Каспий мен Арал", "Жерорта мен Қызыл", "Қара мен Азов", "Тынық мен Атлант"], c: 1 }
+                ]
+            },
+            {
+                name: "Нарита әуежайы (Токио)",
+                coords: [35.7720, 140.3929],
+                questions: [
+                    { q: "Жапония мемлекеті қандай аралдық құрылымда?", a: ["Архипелаг", "Түбек", "Материк", "Атолл"], c: 0 },
+                    { q: "Жапонияның ең биік шыңы?", a: ["Эверест", "Фудзияма", "Килиманджаро", "Хантәңірі"], c: 1 },
+                    { q: "Жапонияны жиі мазалайтын табиғи құбылыс?", a: ["Қар көскіні", "Жер сілкінісі", "Құмды дауыл", "Құрғақшылық"], c: 1 },
+                    { q: "Жапонияның символы болып табылатын ағаш?", a: ["Емен", "Сакура", "Қайың", "Шырша"], c: 1 },
+                    { q: "Токио қай аралда орналасқан?", a: ["Хоккайдо", "Хонсю", "Кюсю", "Сикоку"], c: 1 }
+                ]
+            }
+        ];
+
+        const ASTANA_AIRPORT = [51.0222, 71.4670];
+        let score = 0;
+        let fuel = 100;
+        let currentMission = AIRPORTS[Math.floor(Math.random() * AIRPORTS.length)];
+        let routePoints = [ASTANA_AIRPORT];
+        let isFlying = false;
+        let timerInterval;
+
+        // Картаны баптау
+        const map = L.map('map').setView([48, 65], 3);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+        // Белгілерді қосу
+        L.marker(ASTANA_AIRPORT).addTo(map).bindPopup("<b>Нұрсұлтан Назарбаев әуежайы</b>").openPopup();
+        L.marker(currentMission.coords).addTo(map).bindPopup(`<b>${currentMission.name}</b>`);
+        document.getElementById('dest-city').innerText = currentMission.name;
+
+        let polyline = L.polyline(routePoints, {color: '#3498db', weight: 4, dashArray: '10, 10'}).addTo(map);
+        let planeMarker = null;
+
+        // Картаны басу арқылы маршрут сызу
+        map.on('click', function(e) {
+            if (isFlying || fuel <= 0) return;
+            const newPoint = [e.latlng.lat, e.latlng.lng];
+            const lastPoint = routePoints[routePoints.length - 1];
+            const dist = map.distance(lastPoint, newPoint) / 1000;
+            const cost = dist / 120; // Жанармай шығыны
+
+            if (fuel - cost < 0) {
+                alert("Жанармай жетпейді! Маршрутты қысқартыңыз.");
+                return;
+            }
+
+            fuel -= cost;
+            routePoints.push(newPoint);
+            polyline.setLatLngs(routePoints);
+            updateUI();
+            document.getElementById('fly-btn').disabled = false;
+        });
+
+        function updateUI() {
+            document.getElementById('fuel-fill').style.width = fuel + "%";
+            document.getElementById('fuel-text').innerText = Math.round(fuel) + "%";
+            document.getElementById('score-val').innerText = score;
+            if (fuel < 25) document.getElementById('fuel-fill').style.background = "var(--danger)";
+        }
+
+        // Ұшу процесі
+        document.getElementById('fly-btn').onclick = async function() {
+            const last = routePoints[routePoints.length - 1];
+            if (map.distance(last, currentMission.coords) > 350000) {
+                alert("Әуежайға тым алыссыз! Нүктені нақтырақ қойыңыз.");
+                return;
+            }
+
+            isFlying = true;
+            this.disabled = true;
+
+            if (!planeMarker) {
+                const icon = L.divIcon({html: '<div class="plane-icon">✈️</div>', iconSize: [30,30], iconAnchor: [15,15]});
+                planeMarker = L.marker(ASTANA_AIRPORT, {icon: icon}).addTo(map);
+            }
+
+            for (const p of routePoints) {
+                await animateMove(p);
+            }
+            
+            startQuiz();
+        };
+
+        function animateMove(target) {
+            return new Promise(resolve => {
+                const start = planeMarker.getLatLng();
+                let i = 0;
+                const interval = setInterval(() => {
+                    i++;
+                    const lat = start.lat + (target[0] - start.lat) * (i / 20);
+                    const lng = start.lng + (target[1] - start.lng) * (i / 20);
+                    planeMarker.setLatLng([lat, lng]);
+                    if (i >= 20) { clearInterval(interval); resolve(); }
+                }, 30);
+            });
+        }
+
+        // Сұрақ-жауап және Таймер
+        let currentQuestionIdx = 0;
+        function startQuiz() {
+            document.getElementById('overlay').style.display = 'block';
+            document.getElementById('modal').style.display = 'block';
+            document.getElementById('quiz-city').innerText = currentMission.name;
+            showQuestion();
+        }
+
+        function showQuestion() {
+            if (currentQuestionIdx >= 5) {
+                finishGame();
+                return;
+            }
+
+            const qData = currentMission.questions[currentQuestionIdx];
+            document.getElementById('quiz-question').innerText = `${currentQuestionIdx + 1}. ${qData.q}`;
+            const optionsBox = document.getElementById('quiz-options');
+            optionsBox.innerHTML = '';
+            
+            qData.a.forEach((opt, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'option-btn';
+                btn.innerText = opt;
+                btn.onclick = () => handleAnswer(idx);
+                optionsBox.appendChild(btn);
+            });
+
+            startTimer();
+        }
+
+        function startTimer() {
+            let timeLeft = 15;
+            document.getElementById('timer-box').innerText = timeLeft;
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                document.getElementById('timer-box').innerText = timeLeft;
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    handleAnswer(-1); // Уақыт бітті
+                }
+            }, 1000);
+        }
+
+        function handleAnswer(idx) {
+            clearInterval(timerInterval);
+            const qData = currentMission.questions[currentQuestionIdx];
+            const feedback = document.getElementById('quiz-feedback');
+            feedback.style.display = 'block';
+
+            if (idx === qData.c) {
+                score += 20;
+                feedback.innerText = "✅ Дұрыс! +20 балл";
+                feedback.style.color = "var(--success)";
+            } else {
+                feedback.innerText = "❌ Қате!";
+                feedback.style.color = "var(--danger)";
+            }
+
+            updateUI();
+            currentQuestionIdx++;
+            setTimeout(() => {
+                feedback.style.display = 'none';
+                showQuestion();
+            }, 1500);
+        }
+
+        function finishGame() {
+            document.getElementById('modal').innerHTML = `
+                <h2>Экспедиция аяқталды!</h2>
+                <p style="font-size:1.5rem">Сіздің жинаған ұпайыңыз: <b>${score}</b></p>
+                <p>Жанармай қалдығы: ${Math.round(fuel)}%</p>
+                <button onclick="location.reload()" style="background:var(--success); color:white; padding:15px; border:none; border-radius:10px; width:100%; cursor:pointer; font-weight:bold">ЖАҢА РЕЙС БАСТАУ</button>
+            `;
+        }
+
+    </script>
+</body>
+</html>
